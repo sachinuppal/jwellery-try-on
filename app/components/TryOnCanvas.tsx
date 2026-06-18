@@ -715,6 +715,88 @@ const PinkTeardropPendant = () => {
   );
 };
 
+// --- Emerald Necklace GLB Loader ---
+const EmeraldNecklace = () => {
+  const { scene } = useGLTF("/models/emerald_necklace.glb");
+  
+  const clonedScene = React.useMemo(() => {
+    const clone = scene.clone();
+    
+    clone.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        
+        // Compute vertex normals since the raw GLB only has POSITION attributes
+        mesh.geometry.computeVertexNormals();
+        
+        // Assign a custom shader material that makes the chain silver and the petals green emeralds
+        mesh.material = new THREE.ShaderMaterial({
+          vertexShader: `
+            varying vec3 vPosition;
+            varying vec3 vNormal;
+            void main() {
+              vPosition = position;
+              vNormal = normalize(normalMatrix * normal);
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            varying vec3 vPosition;
+            varying vec3 vNormal;
+            void main() {
+              // Directional lighting
+              vec3 lightDir1 = normalize(vec3(5.0, 5.0, 5.0));
+              vec3 lightDir2 = normalize(vec3(-5.0, 5.0, -5.0));
+              
+              float diff1 = max(dot(vNormal, lightDir1), 0.0);
+              float diff2 = max(dot(vNormal, lightDir2), 0.0);
+              
+              // Colors: silver for the chain (upper Y), green for the emerald petals (lower Y)
+              // Bounding box of model is Y: [-0.69, 0.68]
+              // Petals start around Y < -0.22
+              vec3 silverColor = vec3(0.92, 0.92, 0.95);
+              vec3 emeraldColor = vec3(0.04, 0.47, 0.28); // #097969
+              
+              float factor = smoothstep(-0.35, -0.15, vPosition.y);
+              vec3 diffuseColor = mix(emeraldColor, silverColor, factor);
+              
+              // Simple ambient + diffuse shading
+              vec3 ambient = 0.35 * diffuseColor;
+              vec3 diffuse = (0.5 * diff1 + 0.3 * diff2) * diffuseColor;
+              
+              // Specular highlights
+              vec3 viewDir = vec3(0.0, 0.0, 1.0);
+              vec3 halfDir = normalize(lightDir1 + viewDir);
+              float spec = pow(max(dot(vNormal, halfDir), 0.0), 32.0);
+              vec3 specular = vec3(0.8) * spec * 0.4;
+              
+              gl_FragColor = vec4(ambient + diffuse + specular, 1.0);
+            }
+          `
+        });
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+    
+    return clone;
+  }, [scene]);
+
+  // Adjust parameters to fit a standard neck:
+  // - scale: uniform scaling along width/height, but remove the 0.72 parent Y-scale squish on child local Z depth (so depth is scaled by 0.96 / 0.72 = 1.33)
+  // - position: [0, -0.28, 0.28] (moves back by 0.28 inside parent space to hug the neck, and down by 0.28 to rest on chest/collarbones)
+  // - rotation: [-Math.PI / 2, 0, 0] (inherits the parent group's forward tilt to lie flat on the chest)
+  const scale: [number, number, number] = [0.96, 0.96, 0.96 / 0.72];
+  const position: [number, number, number] = [0, -0.28, 0.28];
+  const rotation: [number, number, number] = [-Math.PI / 2, 0, 0];
+
+  return (
+    <group position={position} rotation={rotation} scale={scale}>
+      <primitive object={clonedScene} />
+    </group>
+  );
+};
+
 // --- Necklace Tracker ---
 const NecklaceTryOn = ({
   product,
@@ -846,8 +928,8 @@ const NecklaceTryOn = ({
 
   return (
     <group ref={groupRef}>
-      {/* Main Metal Chain Ring (hidden for GLB necklace which already has a chain) */}
-      {product.id !== "n2" && (
+      {/* Main Metal Chain Ring (hidden for GLB necklaces which already have chains) */}
+      {product.id !== "n1" && product.id !== "n2" && (
         <mesh>
           <torusGeometry args={[1, product.thickness, 16, 64]} />
           <meshPhysicalMaterial
@@ -868,46 +950,23 @@ const NecklaceTryOn = ({
 
       {/* Dynamic Pendants (Inspired by User-Uploaded Images) */}
 
-      {/* 1. Emerald Majesty (Silver + Emerald drops arranged symmetrically) */}
+      {/* 1. Emerald Majesty (GLB Model) */}
       {product.id === "n1" && (
-        <group>
-          {/* Symmetrical Emerald Drop Beads */}
-          {[-0.4, -0.2, 0, 0.2, 0.4].map((thetaOffset, idx) => {
-            const theta = Math.PI / 2 + thetaOffset;
-            const x = Math.cos(theta);
-            const y = Math.sin(theta);
-            const isCenter = thetaOffset === 0;
-            const sizeMultiplier = isCenter ? 1.4 : Math.abs(thetaOffset) > 0.3 ? 0.8 : 1.1;
-            const dropOffset = isCenter ? 1.16 : 1.08;
-
-            return (
-              <group key={idx} position={[x * 1.02, y * 1.02, 0]}>
-                {/* Silver Connector */}
-                <mesh position={[0, (dropOffset - 1.02) / 2, 0]}>
-                  <cylinderGeometry args={[0.015, 0.015, Math.abs(dropOffset - 1.02), 8]} />
-                  <meshPhysicalMaterial 
-                    color="#C0C0C0" 
-                    metalness={0.95}
-                    roughness={0.15}
-                    clearcoat={1.0}
-                  />
-                </mesh>
-                {/* Emerald Bead */}
-                <mesh position={[0, dropOffset - 1.02, 0]}>
-                  <sphereGeometry args={[0.06 * sizeMultiplier, 16, 16]} />
-                  <meshPhysicalMaterial 
-                    color="#097969" 
-                    roughness={0.05}
-                    transmission={0.7}
-                    thickness={0.8}
-                    ior={1.57}
-                    clearcoat={1.0}
-                  />
-                </mesh>
-              </group>
-            );
-          })}
-        </group>
+        <React.Suspense fallback={
+          <group position={[0, 1.02, 0]}>
+            {/* Fallback procedural pendant while loading */}
+            <mesh position={[0, 0.02, 0]}>
+              <sphereGeometry args={[0.025, 16, 16]} />
+              <meshPhongMaterial color="#C0C0C0" specular="#ffffff" shininess={90} />
+            </mesh>
+            <mesh position={[0, 0.12, 0]} rotation={[Math.PI, 0, 0]}>
+              <coneGeometry args={[0.08, 0.22, 16]} />
+              <meshPhongMaterial color="#097969" specular="#ffffff" shininess={100} />
+            </mesh>
+          </group>
+        }>
+          <EmeraldNecklace />
+        </React.Suspense>
       )}
 
       {/* 2. Pink Teardrop Solitaire (GLB Model) */}
@@ -1076,9 +1135,11 @@ export default function TryOnCanvas() {
   // States
   const [activeCategory, setActiveCategory] = useState<
     "rings" | "earrings" | "necklaces"
-  >("rings");
-  const [selectedProduct, setSelectedProduct] = useState<Product>(PRODUCTS[0]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  >("necklaces");
+  const [selectedProduct, setSelectedProduct] = useState<Product>(
+    PRODUCTS.find((p) => p.id === "n2") || PRODUCTS[0]
+  );
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [layoutMode, setLayoutMode] = useState<"left" | "bottom">("left");
 
   // Alignment calibration offsets
@@ -1554,60 +1615,7 @@ export default function TryOnCanvas() {
         </div>
       )}
 
-      {/* 3. Luxe Branding Header */}
-      <header 
-        className="absolute top-6 left-1/2 -translate-x-1/2 w-[90%] max-w-lg z-20 pointer-events-none"
-        style={{ position: "absolute", top: "24px", left: "50%", transform: "translateX(-50%)", width: "90%", maxWidth: "32rem", zIndex: 20, pointerEvents: "none" }}
-      >
-        <div className="bg-black/45 backdrop-blur-xl border border-white/10 px-5 py-3 rounded-full flex items-center justify-between shadow-2xl">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-yellow-500 to-amber-300 flex items-center justify-center text-zinc-950 font-bold text-sm shadow-md">
-              L
-            </div>
-            <div>
-              <h1 className="text-white text-sm font-bold tracking-widest uppercase">
-                LuxeTry <span className="text-yellow-400">AR</span>
-              </h1>
-              <p className="text-[10px] text-zinc-400 font-medium leading-none">
-                Interactive Jewelry Showroom
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-4 pointer-events-auto">
-            {/* Live Indicator */}
-            <div className="flex items-center gap-1.5 opacity-85">
-              <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
-              <span className="text-[9px] font-bold text-zinc-400 tracking-wider uppercase">
-                Live
-              </span>
-            </div>
-            
-            {/* Switch Layout Toggle */}
-            <div className="flex bg-white/5 p-0.5 rounded-lg border border-white/5 text-[9px] font-bold">
-              <button
-                onClick={() => { setLayoutMode("left"); setSidebarOpen(true); }}
-                className={`px-2 py-1 rounded transition-all cursor-pointer uppercase tracking-wider ${
-                  layoutMode === "left"
-                    ? "bg-yellow-500 text-zinc-950 font-extrabold"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                Sidebar
-              </button>
-              <button
-                onClick={() => { setLayoutMode("bottom"); setSidebarOpen(true); }}
-                className={`px-2 py-1 rounded transition-all cursor-pointer uppercase tracking-wider ${
-                  layoutMode === "bottom"
-                    ? "bg-yellow-500 text-zinc-950 font-extrabold"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                Bottom
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
+      {/* Header completely hidden to focus on clean AR feed */}
 
       {/* 4. Global Async Loader screen */}
       {isLoading && (
@@ -1770,50 +1778,31 @@ export default function TryOnCanvas() {
             </div>
           </div>
 
-          {/* Toggle Tab Button (collapses/expands sidebar/drawer) */}
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="absolute bg-black/65 backdrop-blur-xl border border-white/10 flex items-center justify-center text-white hover:text-yellow-400 transition-colors shadow-2xl pointer-events-auto cursor-pointer"
-            style={
-              layoutMode === "left"
-                ? {
-                    position: "absolute",
-                    top: "50%",
-                    right: "-40px",
-                    transform: "translateY(-50%)",
-                    width: "40px",
-                    height: "56px",
-                    borderRadius: "0 12px 12px 0",
-                    borderLeft: "none",
-                    zIndex: 35
-                  }
-                : {
-                    position: "absolute",
-                    top: "-36px",
-                    left: "50%",
-                    transform: "translateX(-50%)",
-                    width: "56px",
-                    height: "36px",
-                    borderRadius: "12px 12px 0 0",
-                    borderBottom: "none",
-                    zIndex: 35
-                  }
-            }
-          >
-            <span style={{ fontSize: "14px", fontWeight: "bold" }}>
-              {layoutMode === "left"
-                ? sidebarOpen ? "◀" : "▶"
-                : sidebarOpen ? "▼" : "▲"}
-            </span>
-          </button>
+          {/* Tab toggle button removed - now toggled by clean floating top-left menu button */}
         </div>
+      )}
+
+      {/* 5.5 Symmetrical Menu Toggle Button at top-left */}
+      {!isLoading && (
+        <button
+          onClick={() => setSidebarOpen(!sidebarOpen)}
+          className={`absolute left-6 z-30 w-11 h-11 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-xl border flex items-center justify-center text-white active:scale-95 transition-all shadow-2xl pointer-events-auto cursor-pointer ${
+            sidebarOpen 
+              ? "border-yellow-400 text-yellow-400" 
+              : "border-white/10 text-zinc-400 hover:text-white"
+          }`}
+          style={{ position: "absolute", left: "24px", top: "24px", zIndex: 40 }}
+          title="Toggle Product Options"
+        >
+          <span style={{ fontSize: "15px" }}>{sidebarOpen ? "✕" : "💎"}</span>
+        </button>
       )}
 
       {/* 6. Calibration Toggle Button */}
       {!isLoading && (
         <button
           onClick={() => setCalibrationOpen(!calibrationOpen)}
-          className={`absolute z-30 w-11 h-11 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-xl border flex items-center justify-center text-white active:scale-95 transition-all shadow-2xl pointer-events-auto cursor-pointer ${
+          className={`absolute right-6 z-30 w-11 h-11 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-xl border flex items-center justify-center text-white active:scale-95 transition-all shadow-2xl pointer-events-auto cursor-pointer ${
             calibrationOpen 
               ? "border-yellow-400 text-yellow-400" 
               : "border-white/10 text-zinc-400 hover:text-white"
@@ -1821,7 +1810,7 @@ export default function TryOnCanvas() {
           style={{ 
             position: "absolute", 
             right: "24px", 
-            top: layoutMode === "left" ? "24px" : "120px", 
+            top: "24px", 
             zIndex: 40 
           }}
           title="Adjust Jewelry Placement"
